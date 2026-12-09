@@ -151,18 +151,22 @@
       <label>ห้องเรียน <input name="room" list="rooms" required></label>
       <div class="slots" id="slots"></div>
 
-      <label>รหัสวิชา (หลักสูตร 1) <input name="code1" list="codes" required></label>
-      <label>รหัสวิชา (หลักสูตร 2) <input name="code2" list="codes"></label>
-      <label class="span2">ชื่อวิชา <input name="name" required></label>
+      <label class="span2">ชื่อวิชา <input name="name" list="names" required></label>
+      <label class="span2">ชื่ออาจารย์ <input name="teacher" list="teachers"></label>
 
-      <label class="span2">สาขา <input name="major"></label>
+      <label>รหัสวิชา (หลักสูตร 1) <input name="code1" list="codes" required></label>
+      <label>สาขา/รุ่น (หลักสูตร 1) <input name="major" list="majors" placeholder="เช่น MBA69"></label>
+      <label>จำนวนนักศึกษา (1) <input name="count1" list="counts" inputmode="numeric" placeholder="เช่น 49"></label>
       <div class="field">ปริญญา
         <div class="seg">
           <label><input type="radio" name="degree" value="โท" checked><span>โท</span></label>
           <label><input type="radio" name="degree" value="เอก"><span>เอก</span></label>
         </div>
       </div>
-      <label>ชื่ออาจารย์ <input name="teacher" list="teachers"></label>
+
+      <label>รหัสวิชา (หลักสูตร 2) <input name="code2" list="codes"></label>
+      <label>สาขา/รุ่น (หลักสูตร 2) <input name="major2" list="majors" placeholder="เช่น Macc69"></label>
+      <label>จำนวนนักศึกษา (2) <input name="count2" list="counts" inputmode="numeric"></label>
 
       <input type="hidden" name="id">
       <div class="actions">
@@ -176,14 +180,14 @@
   <div class="tablewrap card" style="padding:0">
     <table>
       <thead><tr>
-        <th>เวลา</th><th>ห้อง</th><th>รหัสวิชา</th><th>ชื่อวิชา</th><th>สาขา</th><th>ปริญญา</th><th>อาจารย์</th><th></th>
+        <th>เวลา</th><th>ห้อง</th><th>รหัสวิชา</th><th>ชื่อวิชา</th><th>สาขา/รุ่น</th><th>จำนวน</th><th>ปริญญา</th><th>อาจารย์</th><th></th>
       </tr></thead>
       <tbody id="tb"></tbody>
     </table>
   </div>
 </main>
 
-<datalist id="codes"></datalist><datalist id="teachers"></datalist><datalist id="rooms"></datalist><datalist id="times"></datalist>
+<datalist id="codes"></datalist><datalist id="teachers"></datalist><datalist id="rooms"></datalist><datalist id="times"></datalist><datalist id="names"></datalist><datalist id="majors"></datalist><datalist id="counts"></datalist>
 
 <dialog id="dlg">
   <form method="dialog" id="loginForm" style="display:block">
@@ -282,7 +286,11 @@ async function load() {
     return;
   }
   const opt = a => a.map(v => `<option value="${esc(v)}">`).join('');
-  $('codes').innerHTML = opt([...new Set(DATA.courses.flatMap(c => [c.code, c.code2]).filter(Boolean))]);
+  const uniq = a => [...new Set(a.filter(Boolean))], C = DATA.courses;
+  $('codes').innerHTML = opt(uniq(C.flatMap(c => [c.code, c.code2])));
+  $('names').innerHTML = opt(uniq(C.map(c => c.name)));
+  $('majors').innerHTML = opt(uniq(C.flatMap(c => [c.major, c.major2])));
+  $('counts').innerHTML = opt(uniq(C.flatMap(c => [c.count1, c.count2])));
   $('teachers').innerHTML = opt(DATA.teachers);
   $('rooms').innerHTML = opt(DATA.rooms);
   render();
@@ -294,37 +302,39 @@ function render() {
   let html = '';
   for (const day of ['เสาร์', 'อาทิตย์']) {
     const list = rows.filter(r => r.day === day);
-    html += `<tr class="day"><td colspan="8">วัน${day}</td></tr>`;
+    html += `<tr class="day"><td colspan="9">วัน${day}</td></tr>`;
     html += list.length ? list.map(r => `<tr>
       <td class="time">${esc(r.start)}–${esc(r.end)}</td>
       <td>${esc(r.room)}</td>
       <td class="code">${esc(r.code1)}${r.code2 ? `<div class="sub">${esc(r.code2)}</div>` : ''}</td>
       <td>${esc(r.name)}</td>
-      <td>${esc(r.major)}</td>
+      <td>${esc(r.major)}${r.major2 ? `<div class="sub">${esc(r.major2)}</div>` : ''}</td>
+      <td>${esc(r.count1)}${r.count2 ? `<div class="sub">${esc(r.count2)}</div>` : ''}</td>
       <td><span class="tag">${esc(r.degree)}</span></td>
       <td>${esc(r.teacher)}</td>
       <td class="ops">
         <button class="ghost icon-btn" title="แก้ไข" onclick="edit('${esc(r.id)}')"><svg class="icon"><use href="#i-edit"/></svg></button>
         <button class="ghost icon-btn danger" title="ลบ" onclick="del('${esc(r.id)}')"><svg class="icon"><use href="#i-trash"/></svg></button>
       </td></tr>`).join('')
-      : `<tr><td colspan="8" class="empty">ยังไม่มีรายการ</td></tr>`;
+      : `<tr><td colspan="9" class="empty">ยังไม่มีรายการ</td></tr>`;
   }
   $('tb').innerHTML = html;
   renderSlots();
 }
 
 /* ---------- เติมข้อมูลอัตโนมัติจากความจำ ---------- */
-['code1', 'code2'].forEach(n => el(n).addEventListener('change', () => {
-  const v = el(n).value.trim();
-  const m = v && DATA.courses.find(c => c.code === v || c.code2 === v);
-  if (!m) return;
-  if (n === 'code2') el('code1').value = m.code;
-  if (!el('code2').value) el('code2').value = m.code2;
-  el('name').value = m.name; el('major').value = m.major;
+function fillCourse(m) {
+  ['code2', 'name', 'major', 'major2', 'count1', 'count2', 'teacher'].forEach(k => el(k).value = m[k] || '');
+  el('code1').value = m.code;
   if (m.degree) el('degree').value = m.degree;
-  el('teacher').value = m.teacher;
   toast('เติมข้อมูลวิชาจากครั้งก่อนแล้ว');
-}));
+}
+// พิมพ์/เลือกรหัสวิชา (หลักสูตร 1 หรือ 2) หรือชื่อวิชาที่เคยกรอก → เติมที่เหลือให้ทั้งหมด
+[['code1', c => c.code], ['code2', c => c.code2], ['name', c => c.name]].forEach(([n, key]) =>
+  el(n).addEventListener('change', () => {
+    const v = el(n).value.trim(), m = v && DATA.courses.find(c => key(c) === v);
+    if (m) fillCourse(m);
+  }));
 
 /* ---------- บันทึก / แก้ไข / ลบ ---------- */
 f.onsubmit = async e => {
@@ -354,90 +364,86 @@ async function del(id) {
 function resetForm() { f.reset(); el('id').value = ''; $('editing').hidden = true; syncChips(); }
 $('btnReset').onclick = resetForm;
 
-/* ---------- Export Excel: จัดเป็นตารางเรียน (แถว = เวลา, คอลัมน์ = ห้อง) ---------- */
-const NAVY = 'FF12306B', BLUE = 'FF2358D6', SOFT = 'FFE8EFFD', LINE = 'FFB9C8EA';
-const toMin = t => parseInt(t.slice(0, 2), 10) * 60 + parseInt(t.slice(3, 5), 10);
-const hhmm = m => `${String(m / 60 | 0).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
-const thin = { style: 'thin', color: { argb: LINE } };
-const BORDER = { top: thin, left: thin, bottom: thin, right: thin };
+/* ---------- Export Excel: รูปแบบตารางเรียนบัณฑิตศึกษา (แถว = วัน, คอลัมน์ = ห้อง) ---------- */
+const GRAY = 'FFBFBFBF', LGRAY = 'FFD9D9D9', BLACK = { argb: 'FF000000' };
 const solid = argb => ({ type: 'pattern', pattern: 'solid', fgColor: { argb } });
+const ln = style => ({ style, color: BLACK });
+const FONT = { name: 'Tahoma', size: 10 };
+const plus = (a, b) => [a, b].filter(Boolean).join('+');
 
-function buildDay(wb, day, list, dateText) {
-  const ws = wb.addWorksheet(day);
-  const mins = list.flatMap(r => [toMin(r.start), toMin(r.end)]);
-  const step = mins.every(t => t % 30 === 0) ? 30 : mins.every(t => t % 15 === 0) ? 15 : 5;
-  const t0 = Math.min(...mins), t1 = Math.max(...mins), n = Math.ceil((t1 - t0) / step);
+function buildGrid(wb, sat, sun) {
+  const ws = wb.addWorksheet('ตารางเรียน');
+  const dshort = d => d.toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: '2-digit' });
+  const days = [{ key: 'เสาร์', ab: 'ส.', date: sat }, { key: 'อาทิตย์', ab: 'อา.', date: sun }];
 
-  // ห้อง → คอลัมน์ (ถ้าห้องเดียวกันมีวิชาเวลาซ้อนกัน จะแยกเป็นคอลัมน์เพิ่ม)
-  const rooms = [...new Set(list.map(r => r.room))].sort((a, b) => a.localeCompare(b, 'th'));
-  const where = new Map(), heads = [];
-  rooms.forEach(room => {
-    const ends = [];
-    list.filter(r => r.room === room).sort((a, b) => toMin(a.start) - toMin(b.start)).forEach(it => {
-      let l = ends.findIndex(e => e <= toMin(it.start));
-      if (l < 0) { l = ends.length; ends.push(0); }
-      ends[l] = toMin(it.end); where.set(it, heads.length + l);
-    });
-    heads.push(...ends.map(() => room));
-  });
-  const lastCol = heads.length + 1, R0 = 4;
+  // ลำดับห้อง = ตามลำดับที่เคยพิมพ์ครั้งแรก (แท็บ Rooms ในชีท) ห้องใหม่ต่อท้าย
+  const known = DATA.rooms || [], rank = x => { const i = known.indexOf(x); return i < 0 ? 1e9 : i; };
+  const rooms = [...new Set(DATA.schedule.map(r => r.room).filter(Boolean))]
+    .sort((a, b) => rank(a) - rank(b) || a.localeCompare(b, 'th', { numeric: true }));
+  const last = rooms.length + 1;
 
   ws.getColumn(1).width = 14;
-  for (let c = 2; c <= lastCol; c++) ws.getColumn(c).width = 28;
+  for (let c = 2; c <= last; c++) ws.getColumn(c).width = 27;
 
-  // ชื่อเรื่อง + คำอธิบายสี
   const t = ws.getCell(1, 1);
-  t.value = `ตารางเรียนวัน${day}ที่ ${dateText}  |  ป.โท / ป.เอก`;
-  t.font = { bold: true, size: 16, color: { argb: NAVY } }; t.alignment = { vertical: 'middle' };
-  ws.getRow(1).height = 30; ws.mergeCells(1, 1, 1, lastCol);
-  const lg = ws.getCell(2, 1);
-  lg.value = 'สีฟ้าอ่อน = ปริญญาโท    สีน้ำเงิน = ปริญญาเอก';
-  lg.font = { size: 10, color: { argb: 'FF6B7A99' } };
-  ws.mergeCells(2, 1, 2, lastCol);
+  t.value = 'ตารางเรียนระดับบัณฑิตศึกษา';
+  t.font = { ...FONT, size: 13, bold: true }; t.alignment = { horizontal: 'center', vertical: 'middle' };
+  ws.getRow(1).height = 28; ws.mergeCells(1, 1, 1, last);
 
-  // หัวตาราง
-  const hd = (c, v) => {
-    const x = ws.getCell(3, c); x.value = v;
-    x.font = { bold: true, color: { argb: 'FFFFFFFF' } }; x.fill = solid(NAVY);
-    x.alignment = { horizontal: 'center', vertical: 'middle' }; x.border = BORDER;
-  };
-  hd(1, 'เวลา'); heads.forEach((room, i) => hd(i + 2, room));
-  ws.getRow(3).height = 24;
-  let s = 0;
-  for (let i = 1; i <= heads.length; i++) {
-    if (i === heads.length || heads[i] !== heads[s]) { if (i - s > 1) ws.mergeCells(3, s + 2, 3, i + 1); s = i; }
-  }
+  ['วัน/เดือน/ปี', ...rooms].forEach((h, i) => {
+    const c = ws.getCell(2, i + 1);
+    c.value = h; c.font = { ...FONT, size: 11, bold: true }; c.fill = solid(GRAY);
+    c.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+    c.border = { top: ln('medium'), bottom: ln('medium'), left: ln(i === 0 ? 'medium' : 'thin'), right: ln(i === last - 1 ? 'medium' : 'thin') };
+  });
+  ws.getRow(2).height = 28;
 
-  // ช่องเวลา
-  for (let i = 0; i < n; i++) {
-    const r = R0 + i, a = t0 + i * step;
-    ws.getRow(r).height = 30;
-    const tc = ws.getCell(r, 1);
-    tc.value = `${hhmm(a)}–${hhmm(a + step)}`;
-    tc.font = { size: 10, color: { argb: NAVY } }; tc.fill = solid(SOFT);
-    tc.alignment = { horizontal: 'center', vertical: 'middle' }; tc.border = BORDER;
-    for (let c = 2; c <= lastCol; c++) ws.getCell(r, c).border = BORDER;
-  }
+  let r = 3;
+  days.forEach(day => {
+    const list = DATA.schedule.filter(x => x.day === day.key && x.room);
+    if (!list.length) return;
+    const by = {};
+    rooms.forEach(rm => by[rm] = list.filter(x => x.room === rm).sort((a, b) => a.start.localeCompare(b.start)));
+    const layers = Math.max(...rooms.map(rm => by[rm].length));   // ห้องเดียวกันมีหลายวิชาในวันเดียว → ต่อเป็นชุดถัดไป
+    const top = r, bottom = r + layers * 6 - 1;
 
-  // วิชา (รวมช่องตามชั่วโมงเรียน)
-  list.forEach(it => {
-    const c = where.get(it) + 2;
-    const r1 = R0 + (toMin(it.start) - t0) / step, r2 = R0 + (toMin(it.end) - t0) / step - 1;
-    const phd = it.degree === 'เอก', fg = phd ? 'FFFFFFFF' : 'FF16213A';
-    const cell = ws.getCell(r1, c);
-    const codes = it.code1 + (it.code2 ? ' / ' + it.code2 : '');
-    const rest = [it.name, [it.major, it.degree ? 'ป.' + it.degree : ''].filter(Boolean).join(' '),
-                  it.teacher, `${it.start}–${it.end}`].filter(Boolean).join('\n');
-    cell.value = { richText: [
-      { text: codes + '\n', font: { bold: true, size: 11, color: { argb: fg } } },
-      { text: rest, font: { size: 10, color: { argb: fg } } } ] };
-    cell.fill = solid(phd ? BLUE : 'FFD6E4FF');
-    cell.alignment = { wrapText: true, vertical: 'middle', horizontal: 'center' };
-    cell.border = BORDER;
-    if (r2 > r1) ws.mergeCells(r1, c, r2, c);
+    for (let L = 0; L < layers; L++) {
+      const base = r + L * 6;
+      const items = rooms.map(rm => by[rm][L]);
+      const lines = items.map(it => it ? [
+        plus(it.code1, it.code2), it.name, it.teacher,
+        `${it.start.replace(':', '.')}-${it.end.replace(':', '.')} น.`,
+        (it.count1 || it.count2) ? `(${plus(it.count1, it.count2)} คน)` : '',
+        plus(it.major, it.major2)] : ['', '', '', '', '', '']);
+      const need = k => Math.max(20, Math.ceil(Math.max(...lines.map(l => (l[k] || '').length)) / 24) * 15 + 5);
+      for (let k = 0; k < 6; k++) {
+        ws.getRow(base + k).height = (k === 1 || k === 2) ? need(k) : 20;
+        items.forEach((it, i) => {
+          const c = ws.getCell(base + k, i + 2);
+          c.value = lines[i][k];
+          c.font = { ...FONT, bold: k === 5 };
+          c.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+          if (k === 2) c.fill = solid(LGRAY);
+        });
+      }
+    }
+
+    // เส้นขอบ: ขอบนอกและเส้นคั่นวันหนา, เส้นคั่นชุดวิชาบาง
+    for (let row = top; row <= bottom; row++) for (let c = 1; c <= last; c++) {
+      const b = { left: ln(c === 1 ? 'medium' : 'thin'), right: ln(c === last ? 'medium' : 'thin') };
+      if (row === top || c === 1) b.top = ln('medium'); else if ((row - top) % 6 === 0) b.top = ln('thin');
+      if (row === bottom || c === 1) b.bottom = ln('medium');
+      ws.getCell(row, c).border = b;
+    }
+    const dc = ws.getCell(top, 1);
+    dc.value = `${day.ab}\n${dshort(day.date)}`;
+    dc.font = { ...FONT, size: 11, bold: true }; dc.fill = solid(GRAY);
+    dc.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+    ws.mergeCells(top, 1, bottom, 1);
+    r = bottom + 1;
   });
 
-  ws.views = [{ state: 'frozen', xSplit: 1, ySplit: 3 }];
+  ws.views = [{ state: 'frozen', xSplit: 1, ySplit: 2 }];
   ws.pageSetup = { orientation: 'landscape', paperSize: 9, fitToPage: true, fitToWidth: 1, fitToHeight: 0 };
 }
 
@@ -447,25 +453,22 @@ $('btnExport').onclick = async () => {
   try {
     const wb = new ExcelJS.Workbook();
     const sat = parse($('week').value), sun = new Date(sat); sun.setDate(sun.getDate() + 1);
-    const dt = d => d.toLocaleDateString('th-TH', { day: 'numeric', month: 'long', year: 'numeric' });
-    [['เสาร์', dt(sat)], ['อาทิตย์', dt(sun)]].forEach(([day, text]) => {
-      const list = DATA.schedule.filter(r => r.day === day && r.start && r.end && r.room);
-      if (list.length) buildDay(wb, day, list, text);
-    });
+    buildGrid(wb, sat, sun);
 
-    // ชีทรายการ (แบบตารางยาว)
+    // ชีทรายการ (ตารางยาว สำหรับกรอง/เรียงต่อ)
     const ws = wb.addWorksheet('รายการ');
     ws.columns = [
       { header: 'วัน', key: 'day', width: 10 }, { header: 'เวลา', key: 't', width: 14 },
       { header: 'ห้องเรียน', key: 'room', width: 14 }, { header: 'รหัสวิชา (หลักสูตร 1)', key: 'code1', width: 22 },
       { header: 'รหัสวิชา (หลักสูตร 2)', key: 'code2', width: 22 }, { header: 'ชื่อวิชา', key: 'name', width: 34 },
-      { header: 'สาขา', key: 'major', width: 22 }, { header: 'ปริญญา', key: 'degree', width: 10 },
-      { header: 'อาจารย์', key: 'teacher', width: 24 } ];
+      { header: 'สาขา/รุ่น (1)', key: 'major', width: 16 }, { header: 'สาขา/รุ่น (2)', key: 'major2', width: 16 },
+      { header: 'จำนวน (1)', key: 'count1', width: 11 }, { header: 'จำนวน (2)', key: 'count2', width: 11 },
+      { header: 'ปริญญา', key: 'degree', width: 10 }, { header: 'อาจารย์', key: 'teacher', width: 24 }];
     const order = { 'เสาร์': 0, 'อาทิตย์': 1 };
     [...DATA.schedule].sort((a, b) => order[a.day] - order[b.day] || a.start.localeCompare(b.start))
-      .forEach(r => ws.addRow({ ...r, t: `${r.start}–${r.end}` }));
-    ws.getRow(1).eachCell(c => { c.font = { bold: true, color: { argb: 'FFFFFFFF' } }; c.fill = solid(NAVY); });
-    ws.eachRow(row => row.eachCell(c => { c.border = BORDER; }));
+      .forEach(x => ws.addRow({ ...x, t: `${x.start}–${x.end}` }));
+    ws.getRow(1).eachCell(c => { c.font = { ...FONT, bold: true }; c.fill = solid(GRAY); });
+    ws.eachRow(row => row.eachCell(c => { c.border = { top: ln('thin'), bottom: ln('thin'), left: ln('thin'), right: ln('thin') }; }));
     ws.views = [{ state: 'frozen', ySplit: 1 }];
 
     const buf = await wb.xlsx.writeBuffer();
