@@ -55,14 +55,20 @@
 
   /* form */
   form{display:grid;grid-template-columns:repeat(4,1fr);gap:12px 14px}
-  label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--muted)}
+  label,.field{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--muted)}
+  .slots{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:-2px}
+  .slots > span{font-size:13px;color:var(--muted)}
+  .chip{padding:5px 12px;border-radius:99px;font-size:13px;background:var(--blue-soft);
+        border-color:transparent;color:var(--blue)}
+  .chip.on{background:var(--blue);color:#fff}
+  .time-in{font-variant-numeric:tabular-nums;letter-spacing:.02em}
   input,select{font:inherit;color:var(--text);padding:8px 10px;border:1px solid var(--blue-line);
                border-radius:8px;background:#fff;width:100%}
   input:focus,select:focus{outline:2px solid var(--blue-soft);border-color:var(--blue)}
   .span2{grid-column:span 2}
   .seg{display:flex;border:1px solid var(--blue-line);border-radius:8px;overflow:hidden}
   .seg input{position:absolute;opacity:0;pointer-events:none}
-  .seg span{flex:1;text-align:center;padding:8px 6px;color:var(--text);cursor:pointer;font-size:14px}
+  .seg span{display:block;text-align:center;padding:8px 6px;color:var(--text);cursor:pointer;font-size:14px}
   .seg input:checked + span{background:var(--blue);color:#fff}
   .seg input:focus-visible + span{outline:2px solid var(--blue);outline-offset:-2px}
   .seg label{flex:1;display:block;position:relative}
@@ -134,27 +140,28 @@
 
   <section class="card">
     <form id="f" autocomplete="off">
-      <label>วัน
+      <div class="field">วัน
         <div class="seg">
           <label><input type="radio" name="day" value="เสาร์" checked><span>เสาร์</span></label>
           <label><input type="radio" name="day" value="อาทิตย์"><span>อาทิตย์</span></label>
         </div>
-      </label>
-      <label>เวลาเริ่ม <input type="time" name="start" required></label>
-      <label>เวลาสิ้นสุด <input type="time" name="end" required></label>
+      </div>
+      <label>เวลาเริ่ม <input class="time-in" name="start" list="times" inputmode="numeric" maxlength="5" placeholder="09:00" required></label>
+      <label>เวลาสิ้นสุด <input class="time-in" name="end" list="times" inputmode="numeric" maxlength="5" placeholder="12:00" required></label>
       <label>ห้องเรียน <input name="room" list="rooms" required></label>
+      <div class="slots" id="slots"></div>
 
       <label>รหัสวิชา (หลักสูตร 1) <input name="code1" list="codes" required></label>
       <label>รหัสวิชา (หลักสูตร 2) <input name="code2" list="codes"></label>
       <label class="span2">ชื่อวิชา <input name="name" required></label>
 
       <label class="span2">สาขา <input name="major"></label>
-      <label>ปริญญา
+      <div class="field">ปริญญา
         <div class="seg">
           <label><input type="radio" name="degree" value="โท" checked><span>โท</span></label>
           <label><input type="radio" name="degree" value="เอก"><span>เอก</span></label>
         </div>
-      </label>
+      </div>
       <label>ชื่ออาจารย์ <input name="teacher" list="teachers"></label>
 
       <input type="hidden" name="id">
@@ -176,7 +183,7 @@
   </div>
 </main>
 
-<datalist id="codes"></datalist><datalist id="teachers"></datalist><datalist id="rooms"></datalist>
+<datalist id="codes"></datalist><datalist id="teachers"></datalist><datalist id="rooms"></datalist><datalist id="times"></datalist>
 
 <dialog id="dlg">
   <form method="dialog" id="loginForm" style="display:block">
@@ -212,7 +219,12 @@ let TOKEN = store.get('token');
 /* ---------- วันที่ (ใช้เวลาท้องถิ่น ไม่ให้เพี้ยนเป็นวันก่อนหน้า) ---------- */
 const fmt = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
 const parse = s => new Date(s + 'T00:00:00');
-function nextSaturday() { const d = new Date(); d.setDate(d.getDate() + (6 - d.getDay() + 7) % 7); return d; }
+// ปรับวันที่ใดๆ ให้เป็นวันเสาร์ของสุดสัปดาห์นั้น (จ-ศ → เสาร์ถัดไป, อาทิตย์ → เสาร์เมื่อวาน)
+function snapSat(s) {
+  const d = parse(s), w = d.getDay();
+  d.setDate(d.getDate() + (w === 0 ? -1 : 6 - w));
+  return fmt(d);
+}
 function shiftWeek(n) { const d = parse($('week').value); d.setDate(d.getDate() + 7*n); $('week').value = fmt(d); load(); }
 function showRange() {
   const s = parse($('week').value), e = new Date(s); e.setDate(e.getDate() + 1);
@@ -298,6 +310,7 @@ function render() {
       : `<tr><td colspan="8" class="empty">ยังไม่มีรายการ</td></tr>`;
   }
   $('tb').innerHTML = html;
+  renderSlots();
 }
 
 /* ---------- เติมข้อมูลอัตโนมัติจากความจำ ---------- */
@@ -317,9 +330,13 @@ function render() {
 f.onsubmit = async e => {
   e.preventDefault();
   const data = Object.fromEntries(new FormData(f)); data.week = $('week').value;
+  data.start = normTime(data.start); data.end = normTime(data.end);
+  if (!data.start || !data.end) return toast('เวลาไม่ถูกต้อง พิมพ์เช่น 0900 หรือเลือกจากรายการ', true);
+  if (data.end <= data.start) return toast('เวลาสิ้นสุดต้องหลังเวลาเริ่ม', true);
   const b = $('btnSave'); b.disabled = true;
   try {
     await post({ action: 'save', data });
+    const c = getSlots(), k = `${data.start}-${data.end}`; c[k] = (c[k] || 0) + 1; store.set('slots', JSON.stringify(c));
     toast('บันทึกแล้ว'); resetForm(); await load();
   } catch (err) { if (err.message !== 'no-api') toast(err.message || 'บันทึกไม่สำเร็จ', true); }
   b.disabled = false;
@@ -327,14 +344,14 @@ f.onsubmit = async e => {
 function edit(id) {
   const r = DATA.schedule.find(x => x.id === id); if (!r) return;
   for (const k in r) if (el(k) && k !== 'week') el(k).value = r[k];
-  $('editing').hidden = false; scrollTo({ top: 0, behavior: 'smooth' });
+  $('editing').hidden = false; syncChips(); scrollTo({ top: 0, behavior: 'smooth' });
 }
 async function del(id) {
   if (!confirm('ลบรายการนี้?')) return;
   try { await post({ action: 'delete', id }); toast('ลบแล้ว'); load(); }
   catch (err) { if (err.message !== 'no-api') toast(err.message || 'ลบไม่สำเร็จ', true); }
 }
-function resetForm() { f.reset(); el('id').value = ''; $('editing').hidden = true; }
+function resetForm() { f.reset(); el('id').value = ''; $('editing').hidden = true; syncChips(); }
 $('btnReset').onclick = resetForm;
 
 /* ---------- Export Excel ---------- */
@@ -352,9 +369,56 @@ $('btnExport').onclick = () => {
   XLSX.writeFile(wb, `ตารางเรียน_${$('week').value}.xlsx`);
 };
 
+/* ---------- เวลา: พิมพ์ 0900 / 9 / 9.30 ได้ หรือเลือกจากรายการ/ปุ่มลัด ---------- */
+const pad = n => String(n).padStart(2, '0');
+function normTime(s) {
+  s = String(s || '').trim().replace(/[.．]/g, ':');
+  let h, mi;
+  if (s.includes(':')) { [h, mi] = s.split(':'); }
+  else { const d = s.replace(/\D/g, ''); if (d.length <= 2) { h = d; mi = '0'; } else { h = d.slice(0, -2); mi = d.slice(-2); } }
+  h = parseInt(h, 10); mi = parseInt(mi || '0', 10);
+  if (isNaN(h) || isNaN(mi) || h > 23 || mi > 59) return '';
+  return pad(h) + ':' + pad(mi);
+}
+$('times').innerHTML = (() => { let o = ''; for (let m = 7 * 60; m <= 21 * 60; m += 30) o += `<option value="${pad(m / 60 | 0)}:${pad(m % 60)}">`; return o; })();
+
+['start', 'end'].forEach(n => el(n).addEventListener('change', () => {
+  const v = normTime(el(n).value); if (v) el(n).value = v;
+  const s = normTime(el('start').value), e = normTime(el('end').value);
+  if (n === 'start' && s && (!e || e <= s)) {            // เติมเวลาสิ้นสุด = เริ่ม + 3 ชม. ให้อัตโนมัติ
+    const m = Math.min(23 * 60 + 59, parseInt(s) * 60 + parseInt(s.slice(3)) + 180);
+    el('end').value = `${pad(m / 60 | 0)}:${pad(m % 60)}`;
+  }
+  syncChips();
+}));
+
+const getSlots = () => { try { return JSON.parse(store.get('slots') || '{}'); } catch { return {}; } };
+function renderSlots() {
+  const cnt = getSlots();
+  DATA.schedule.forEach(r => { if (r.start && r.end) { const k = `${r.start}-${r.end}`; cnt[k] = Math.max(cnt[k] || 0, 1); } });
+  ['09:00-12:00', '13:00-16:00'].forEach(k => cnt[k] = cnt[k] || 0);
+  const keys = Object.keys(cnt).sort((a, b) => cnt[b] - cnt[a] || a.localeCompare(b)).slice(0, 6).sort();
+  $('slots').innerHTML = '<span>เลือกเร็ว</span>' +
+    keys.map(k => `<button type="button" class="chip" data-k="${k}">${k.replace('-', ' – ')}</button>`).join('');
+  syncChips();
+}
+function syncChips() {
+  const k = `${normTime(el('start').value)}-${normTime(el('end').value)}`;
+  $('slots').querySelectorAll('.chip').forEach(b => b.classList.toggle('on', b.dataset.k === k));
+}
+$('slots').onclick = e => {
+  const b = e.target.closest('.chip'); if (!b) return;
+  [el('start').value, el('end').value] = b.dataset.k.split('-'); syncChips();
+};
+
 /* ---------- เริ่มต้น ---------- */
-$('week').value = fmt(nextSaturday());
-$('week').onchange = load;
+$('week').value = snapSat(fmt(new Date()));
+$('week').onchange = () => {
+  if (!$('week').value) return;
+  const s = snapSat($('week').value);
+  if (s !== $('week').value) { $('week').value = s; toast('ปรับเป็นวันเสาร์ของสุดสัปดาห์นั้นแล้ว'); }
+  load();
+};
 $('prev').onclick = () => shiftWeek(-1);
 $('next').onclick = () => shiftWeek(1);
 load();
