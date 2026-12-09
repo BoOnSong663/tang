@@ -7,7 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Thai:wght@400;500;600&display=swap" rel="stylesheet">
-<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
 <style>
   :root{
     --navy:#12306b; --blue:#2358d6; --blue-soft:#e8effd; --blue-line:#d3def5;
@@ -354,19 +354,127 @@ async function del(id) {
 function resetForm() { f.reset(); el('id').value = ''; $('editing').hidden = true; syncChips(); }
 $('btnReset').onclick = resetForm;
 
-/* ---------- Export Excel ---------- */
-$('btnExport').onclick = () => {
+/* ---------- Export Excel: จัดเป็นตารางเรียน (แถว = เวลา, คอลัมน์ = ห้อง) ---------- */
+const NAVY = 'FF12306B', BLUE = 'FF2358D6', SOFT = 'FFE8EFFD', LINE = 'FFB9C8EA';
+const toMin = t => parseInt(t.slice(0, 2), 10) * 60 + parseInt(t.slice(3, 5), 10);
+const hhmm = m => `${String(m / 60 | 0).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+const thin = { style: 'thin', color: { argb: LINE } };
+const BORDER = { top: thin, left: thin, bottom: thin, right: thin };
+const solid = argb => ({ type: 'pattern', pattern: 'solid', fgColor: { argb } });
+
+function buildDay(wb, day, list, dateText) {
+  const ws = wb.addWorksheet(day);
+  const mins = list.flatMap(r => [toMin(r.start), toMin(r.end)]);
+  const step = mins.every(t => t % 30 === 0) ? 30 : mins.every(t => t % 15 === 0) ? 15 : 5;
+  const t0 = Math.min(...mins), t1 = Math.max(...mins), n = Math.ceil((t1 - t0) / step);
+
+  // ห้อง → คอลัมน์ (ถ้าห้องเดียวกันมีวิชาเวลาซ้อนกัน จะแยกเป็นคอลัมน์เพิ่ม)
+  const rooms = [...new Set(list.map(r => r.room))].sort((a, b) => a.localeCompare(b, 'th'));
+  const where = new Map(), heads = [];
+  rooms.forEach(room => {
+    const ends = [];
+    list.filter(r => r.room === room).sort((a, b) => toMin(a.start) - toMin(b.start)).forEach(it => {
+      let l = ends.findIndex(e => e <= toMin(it.start));
+      if (l < 0) { l = ends.length; ends.push(0); }
+      ends[l] = toMin(it.end); where.set(it, heads.length + l);
+    });
+    heads.push(...ends.map(() => room));
+  });
+  const lastCol = heads.length + 1, R0 = 4;
+
+  ws.getColumn(1).width = 14;
+  for (let c = 2; c <= lastCol; c++) ws.getColumn(c).width = 28;
+
+  // ชื่อเรื่อง + คำอธิบายสี
+  const t = ws.getCell(1, 1);
+  t.value = `ตารางเรียนวัน${day}ที่ ${dateText}  |  ป.โท / ป.เอก`;
+  t.font = { bold: true, size: 16, color: { argb: NAVY } }; t.alignment = { vertical: 'middle' };
+  ws.getRow(1).height = 30; ws.mergeCells(1, 1, 1, lastCol);
+  const lg = ws.getCell(2, 1);
+  lg.value = 'สีฟ้าอ่อน = ปริญญาโท    สีน้ำเงิน = ปริญญาเอก';
+  lg.font = { size: 10, color: { argb: 'FF6B7A99' } };
+  ws.mergeCells(2, 1, 2, lastCol);
+
+  // หัวตาราง
+  const hd = (c, v) => {
+    const x = ws.getCell(3, c); x.value = v;
+    x.font = { bold: true, color: { argb: 'FFFFFFFF' } }; x.fill = solid(NAVY);
+    x.alignment = { horizontal: 'center', vertical: 'middle' }; x.border = BORDER;
+  };
+  hd(1, 'เวลา'); heads.forEach((room, i) => hd(i + 2, room));
+  ws.getRow(3).height = 24;
+  let s = 0;
+  for (let i = 1; i <= heads.length; i++) {
+    if (i === heads.length || heads[i] !== heads[s]) { if (i - s > 1) ws.mergeCells(3, s + 2, 3, i + 1); s = i; }
+  }
+
+  // ช่องเวลา
+  for (let i = 0; i < n; i++) {
+    const r = R0 + i, a = t0 + i * step;
+    ws.getRow(r).height = 30;
+    const tc = ws.getCell(r, 1);
+    tc.value = `${hhmm(a)}–${hhmm(a + step)}`;
+    tc.font = { size: 10, color: { argb: NAVY } }; tc.fill = solid(SOFT);
+    tc.alignment = { horizontal: 'center', vertical: 'middle' }; tc.border = BORDER;
+    for (let c = 2; c <= lastCol; c++) ws.getCell(r, c).border = BORDER;
+  }
+
+  // วิชา (รวมช่องตามชั่วโมงเรียน)
+  list.forEach(it => {
+    const c = where.get(it) + 2;
+    const r1 = R0 + (toMin(it.start) - t0) / step, r2 = R0 + (toMin(it.end) - t0) / step - 1;
+    const phd = it.degree === 'เอก', fg = phd ? 'FFFFFFFF' : 'FF16213A';
+    const cell = ws.getCell(r1, c);
+    const codes = it.code1 + (it.code2 ? ' / ' + it.code2 : '');
+    const rest = [it.name, [it.major, it.degree ? 'ป.' + it.degree : ''].filter(Boolean).join(' '),
+                  it.teacher, `${it.start}–${it.end}`].filter(Boolean).join('\n');
+    cell.value = { richText: [
+      { text: codes + '\n', font: { bold: true, size: 11, color: { argb: fg } } },
+      { text: rest, font: { size: 10, color: { argb: fg } } } ] };
+    cell.fill = solid(phd ? BLUE : 'FFD6E4FF');
+    cell.alignment = { wrapText: true, vertical: 'middle', horizontal: 'center' };
+    cell.border = BORDER;
+    if (r2 > r1) ws.mergeCells(r1, c, r2, c);
+  });
+
+  ws.views = [{ state: 'frozen', xSplit: 1, ySplit: 3 }];
+  ws.pageSetup = { orientation: 'landscape', paperSize: 9, fitToPage: true, fitToWidth: 1, fitToHeight: 0 };
+}
+
+$('btnExport').onclick = async () => {
   if (!DATA.schedule.length) return toast('ไม่มีข้อมูลให้ Export', true);
-  const order = { 'เสาร์': 0, 'อาทิตย์': 1 };
-  const rows = [...DATA.schedule].sort((a, b) => order[a.day] - order[b.day] || a.start.localeCompare(b.start))
-    .map(r => ({
-      'วัน': r.day, 'เวลา': `${r.start}-${r.end}`, 'ห้องเรียน': r.room,
-      'รหัสวิชา (หลักสูตร 1)': r.code1, 'รหัสวิชา (หลักสูตร 2)': r.code2,
-      'ชื่อวิชา': r.name, 'สาขา': r.major, 'ปริญญา': r.degree, 'อาจารย์': r.teacher }));
-  const ws = XLSX.utils.json_to_sheet(rows), wb = XLSX.utils.book_new();
-  ws['!cols'] = [8, 13, 12, 20, 20, 30, 20, 8, 22].map(w => ({ wch: w }));
-  XLSX.utils.book_append_sheet(wb, ws, 'ตารางเรียน');
-  XLSX.writeFile(wb, `ตารางเรียน_${$('week').value}.xlsx`);
+  if (typeof ExcelJS === 'undefined') return toast('โหลดตัวสร้างไฟล์ Excel ไม่สำเร็จ ลองรีเฟรชหน้า', true);
+  try {
+    const wb = new ExcelJS.Workbook();
+    const sat = parse($('week').value), sun = new Date(sat); sun.setDate(sun.getDate() + 1);
+    const dt = d => d.toLocaleDateString('th-TH', { day: 'numeric', month: 'long', year: 'numeric' });
+    [['เสาร์', dt(sat)], ['อาทิตย์', dt(sun)]].forEach(([day, text]) => {
+      const list = DATA.schedule.filter(r => r.day === day && r.start && r.end && r.room);
+      if (list.length) buildDay(wb, day, list, text);
+    });
+
+    // ชีทรายการ (แบบตารางยาว)
+    const ws = wb.addWorksheet('รายการ');
+    ws.columns = [
+      { header: 'วัน', key: 'day', width: 10 }, { header: 'เวลา', key: 't', width: 14 },
+      { header: 'ห้องเรียน', key: 'room', width: 14 }, { header: 'รหัสวิชา (หลักสูตร 1)', key: 'code1', width: 22 },
+      { header: 'รหัสวิชา (หลักสูตร 2)', key: 'code2', width: 22 }, { header: 'ชื่อวิชา', key: 'name', width: 34 },
+      { header: 'สาขา', key: 'major', width: 22 }, { header: 'ปริญญา', key: 'degree', width: 10 },
+      { header: 'อาจารย์', key: 'teacher', width: 24 } ];
+    const order = { 'เสาร์': 0, 'อาทิตย์': 1 };
+    [...DATA.schedule].sort((a, b) => order[a.day] - order[b.day] || a.start.localeCompare(b.start))
+      .forEach(r => ws.addRow({ ...r, t: `${r.start}–${r.end}` }));
+    ws.getRow(1).eachCell(c => { c.font = { bold: true, color: { argb: 'FFFFFFFF' } }; c.fill = solid(NAVY); });
+    ws.eachRow(row => row.eachCell(c => { c.border = BORDER; }));
+    ws.views = [{ state: 'frozen', ySplit: 1 }];
+
+    const buf = await wb.xlsx.writeBuffer();
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+    a.download = `ตารางเรียน_${$('week').value}.xlsx`; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    toast('สร้างไฟล์ Excel แล้ว');
+  } catch (err) { toast('Export ไม่สำเร็จ: ' + (err.message || err), true); }
 };
 
 /* ---------- เวลา: พิมพ์ 0900 / 9 / 9.30 ได้ หรือเลือกจากรายการ/ปุ่มลัด ---------- */
