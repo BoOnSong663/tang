@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ตารางเรียน เสาร์-อาทิตย์</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style>
+  body{font-family:system-ui,"Sarabun",sans-serif;margin:16px;max-width:1100px}
+  form{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px;margin:12px 0}
+  label{font-size:13px;display:flex;flex-direction:column;gap:2px}
+  input,select,button{padding:6px;font:inherit}
+  table{border-collapse:collapse;width:100%;margin-top:12px}
+  th,td{border:1px solid #bbb;padding:6px;font-size:14px}
+  th{background:#eee}
+</style>
+</head>
+<body>
+<h2>ตารางเรียน ป.โท / ป.เอก (เสาร์–อาทิตย์)</h2>
+
+<label>สัปดาห์ (เลือกวันเสาร์) <input type="date" id="week"></label>
+<button onclick="exportXlsx()">⬇ Export Excel</button>
+
+<form id="f">
+  <label>วัน <select name="day"><option>เสาร์</option><option>อาทิตย์</option></select></label>
+  <label>เวลาเริ่ม <input type="time" name="start" required></label>
+  <label>เวลาสิ้นสุด <input type="time" name="end" required></label>
+  <label>ห้องเรียน <input name="room" list="rooms" required></label>
+  <label>รหัสวิชา (หลักสูตร 1) <input name="code1" list="codes" required></label>
+  <label>รหัสวิชา (หลักสูตร 2) <input name="code2" list="codes"></label>
+  <label>ชื่อวิชา <input name="name" required></label>
+  <label>สาขา <input name="major"></label>
+  <label>ปริญญา <select name="degree"><option>โท</option><option>เอก</option></select></label>
+  <label>ชื่ออาจารย์ <input name="teacher" list="teachers"></label>
+  <input type="hidden" name="id">
+  <button>💾 บันทึก</button>
+  <button type="button" onclick="resetForm()">ล้างฟอร์ม</button>
+</form>
+
+<datalist id="codes"></datalist><datalist id="teachers"></datalist><datalist id="rooms"></datalist>
+
+<table><thead><tr>
+  <th>วัน</th><th>เวลา</th><th>ห้อง</th><th>รหัสวิชา</th><th>ชื่อวิชา</th><th>สาขา</th><th>ปริญญา</th><th>อาจารย์</th><th></th>
+</tr></thead><tbody id="tb"></tbody></table>
+
+<script>
+const API   = 'https://script.google.com/macros/s/AKfycbwbLE06MvHCELYRLam2sNwNRfM7ZTOw_h9k9jm-srg8beMVWk5o-xnuzHmLTaXDpbwHFA/exec';
+const TOKEN = prompt('รหัสผ่าน') ;           // หรือเก็บไว้ใน localStorage
+let DATA = { schedule: [], courses: [] };
+const $ = id => document.getElementById(id), f = $('f');
+
+// ตั้งค่าเริ่มต้นเป็นวันเสาร์ที่จะถึง
+(function(){ const d = new Date(); d.setDate(d.getDate() + (6 - d.getDay() + 7) % 7);
+  $('week').value = d.toISOString().slice(0,10); })();
+$('week').onchange = load;
+
+async function load() {
+  const r = await fetch(`${API}?week=${$('week').value}`);
+  DATA = await r.json();
+  const opt = a => a.map(v => `<option value="${v}">`).join('');
+  $('codes').innerHTML = opt([...new Set(DATA.courses.flatMap(c => [c.code, c.code2]).filter(Boolean))]);
+  $('teachers').innerHTML = opt(DATA.teachers);
+  $('rooms').innerHTML = opt(DATA.rooms);
+  render();
+}
+
+function render() {
+  const order = { 'เสาร์': 0, 'อาทิตย์': 1 };
+  DATA.schedule.sort((a,b) => order[a.day]-order[b.day] || a.start.localeCompare(b.start));
+  $('tb').innerHTML = DATA.schedule.map(r => `<tr>
+    <td>${r.day}</td><td>${r.start}–${r.end}</td><td>${r.room}</td>
+    <td>${r.code1}${r.code2 ? ' / ' + r.code2 : ''}</td><td>${r.name}</td>
+    <td>${r.major}</td><td>${r.degree}</td><td>${r.teacher}</td>
+    <td><button onclick="edit('${r.id}')">แก้ไข</button>
+        <button onclick="del('${r.id}')">ลบ</button></td></tr>`).join('');
+}
+
+// ---- เติมข้อมูลอัตโนมัติจากความจำ ----
+['code1','code2'].forEach(n => f[n].addEventListener('change', () => {
+  const m = DATA.courses.find(c => c.code === f[n].value || c.code2 === f[n].value);
+  if (!m) return;
+  if (!f.code1.value || n === 'code2') f.code1.value = m.code;
+  if (!f.code2.value) f.code2.value = m.code2;
+  f.name.value = m.name; f.major.value = m.major; f.degree.value = m.degree; f.teacher.value = m.teacher;
+}));
+
+f.onsubmit = async e => {
+  e.preventDefault();
+  const data = Object.fromEntries(new FormData(f)); data.week = $('week').value;
+  await post({ action: 'save', data });
+  resetForm(); load();
+};
+const post = body => fetch(API, { method: 'POST',
+  headers: { 'Content-Type': 'text/plain' },       // text/plain เพื่อเลี่ยง CORS preflight
+  body: JSON.stringify({ ...body, token: TOKEN }) }).then(r => r.json());
+
+function edit(id) { const r = DATA.schedule.find(x => x.id === id);
+  for (const k in r) if (f[k]) f[k].value = r[k]; scrollTo(0,0); }
+async function del(id) { if (confirm('ลบรายการนี้?')) { await post({ action: 'delete', id }); load(); } }
+function resetForm() { f.reset(); f.id.value = ''; }
+
+function exportXlsx() {
+  const rows = DATA.schedule.map(r => ({
+    'วัน': r.day, 'เวลา': `${r.start}-${r.end}`, 'ห้องเรียน': r.room,
+    'รหัสวิชา (หลักสูตร 1)': r.code1, 'รหัสวิชา (หลักสูตร 2)': r.code2,
+    'ชื่อวิชา': r.name, 'สาขา': r.major, 'ปริญญา': r.degree, 'อาจารย์': r.teacher }));
+  const ws = XLSX.utils.json_to_sheet(rows), wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'ตารางเรียน');
+  XLSX.writeFile(wb, `ตารางเรียน_${$('week').value}.xlsx`);
+}
+load();
+</script>
+</body>
+</html>
